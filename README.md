@@ -32,9 +32,10 @@ src/data.py                   shared pairs, mask decoding, targets, augmentation
 src/features.py               HOG + color statistics
 src/train_logistic.py         course baseline
 src/train_vit.py              staged ViT fine-tuning + threshold tuning
+src/unet.py                   from-scratch U-Net (double-conv blocks)
 src/train_unet.py             Focal + Dice U-Net training
-src/evaluate.py               test metrics, ensemble, figures, degradation experiment
-src/inference.py              checkpoint loading, prediction, fusion, overlays, conflicts
+src/evaluate.py               test metrics, figures, degradation experiment
+src/inference.py              checkpoint loading, prediction, overlays, conflicts
 src/metrics.py                Macro F1, mIoU, Dice, figures
 src/app.py                    Streamlit human-in-the-loop demo
 outputs/                      checkpoints, metrics, figures
@@ -170,7 +171,9 @@ What each script does:
   never test).
   After training, per-class thresholds are swept over `0.10–0.90` on validation
   (F1-maximizing, `0.5` breaks ties) and stored in the checkpoint.
-- **U-Net** — ResNet34 ImageNet encoder, 256×256 input, Focal loss
+- **U-Net** — from-scratch U-Net (`src/unet.py`, no pretrained encoder): four
+  down/up levels of double 3×3 conv + BatchNorm + ReLU, base width 32
+  (`unet_base`, `unet_depth` in the config), 256×256 input, Focal loss
   (`gamma=2`, log-smoothed class weights) + Dice loss weighted equally, Adam at
   `1e-4`, 40 epochs, `CosineAnnealingLR` (`eta_min=1e-6`).
 
@@ -209,19 +212,12 @@ python -m src.evaluate --model all
 python -m src.evaluate --model all --degradation
 ```
 
-- `--model {vit,unet,logistic,ensemble,all}`
+- `--model {vit,unet,logistic,all}`
 - `--split {val,test}` (default `test`)
 - `--checkpoint PATH` for a single model checkpoint
 
-`--model ensemble` pools each U-Net softmax mask into five image-level presence
-probabilities (mean of the top 100/100/40/30/20 pixels) and fuses them with the
-ViT probabilities using per-class weights `alpha=[0.7,0.7,0.7,0.3,0.2]`
-(`configs/default.yaml`). Fused probabilities have a different calibration from
-ViT sigmoids, so the ensemble sweeps its own per-class thresholds on validation
-fusion and writes `outputs/metrics/ensemble_thresholds.json`; the demo loads
-that file and falls back to ViT thresholds (with a caption) if it is absent.
-`--model all` evaluates ViT, U-Net, logistic, and the ensemble when both deep
-checkpoints exist.
+`--model all` evaluates ViT, U-Net, and logistic, skipping any model whose
+checkpoint is missing.
 
 Standard evaluation writes per-class tables, JSON metrics, probability arrays,
 and figures. The degradation experiment evaluates the native 1024×576 test image
@@ -238,8 +234,9 @@ streamlit run src/app.py
 The sidebar accepts a config path. The app:
 
 1. resizes to 224×224 for the ViT and 256×256 for the U-Net;
-2. shows ViT, U-Net presence, and fused probabilities per defect class, with
-   the validation-tuned threshold for each class;
+2. shows the ViT probability per defect class against its validation-tuned
+   threshold (this decides "Detected"), plus the share of the image the U-Net
+   labels as each defect;
 3. renders the U-Net mask over the original image;
 4. reports deterministic disagreements:
    - **Unlocalized Confidence Warning** — ViT is confident, U-Net found no pixels;
@@ -255,7 +252,7 @@ The sidebar accepts a config path. The app:
   until evaluation.
 - `pos_weight`, segmentation class weights, and per-class thresholds are
   computed from training/validation data only; ViT thresholds live in
-  `vit_best.pt`, fusion thresholds in `outputs/metrics/ensemble_thresholds.json`.
+  `vit_best.pt`.
 - **Primary train host:** TIDE L40 (48 GB). Configured batches are ViT 16 /
   U-Net 8 (also safe on ≥8 GB cards for local smoke debugging).
 - Smoke tests may run on CPU; full ViT/U-Net training should use a TIDE GPU

@@ -108,7 +108,6 @@ def apply_smoke(cfg: dict[str, Any]) -> dict[str, Any]:
     cfg["data"]["num_workers"] = 0
     cfg["data"]["limit"] = 8
     cfg["model"]["vit_pretrained"] = False
-    cfg["model"]["unet_encoder_weights"] = None
     cfg["training"].update(
         {
             "batch_size_classifier": 2,

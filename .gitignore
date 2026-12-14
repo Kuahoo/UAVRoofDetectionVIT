@@ -221,3 +221,24 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+data/
+demo_images/
+outputs/
+scripts/UAV_Roof_Defect_Report.docx
+tmp/
+
+
+# Placeholder files the Claude Code sandbox creates to mask home config paths
+/.bash_profile
+/.bashrc
+/.gitconfig
+/.gitmodules
+/.idea
+/.mcp.json
+/.profile
+/.ripgreprc
+/.vscode
+/.zprofile
+/.zshrc
+/.claude/

@@ -18,13 +18,11 @@ from src.inference import (
     build_unet,
     conflict_messages,
     detected_defects,
-    fuse_probabilities,
     overlay_mask,
     predict_classification,
     predict_segmentation_probs,
-    unet_presence_probs,
 )
-from src.utils import get_device, load_config, load_json, resolve_path
+from src.utils import get_device, load_config, resolve_path
 
 DISCLAIMER = "For research demonstration only; professional inspection is required."
 
@@ -107,13 +105,6 @@ def main() -> None:
     cfg, device, vit, vit_ckpt, unet, unet_ckpt = load_models(
         config_path, cfg["training"]["device"]
     )
-    threshold_path = resolve_path(cfg["paths"]["metrics"]) / "ensemble_thresholds.json"
-    thresholds_calibrated = threshold_path.exists()
-    ensemble_thresholds = (
-        load_json(threshold_path)["thresholds"]
-        if thresholds_calibrated
-        else vit_ckpt.get("thresholds", 0.5)
-    )
     vit_size = int(vit_ckpt.get("image_size", cfg["data"]["image_size_classifier"]))
     unet_size = int(unet_ckpt.get("image_size", cfg["data"]["image_size_unet"]))
     vit_mean = vit_ckpt.get("mean", cfg["data"]["mean"])
@@ -127,12 +118,12 @@ def main() -> None:
     )
     mask = unet_probs.argmax(axis=0).astype(np.int64)
     overlay = overlay_mask(image_rgb, mask)
-    presence = unet_presence_probs(unet_probs, cfg["ensemble"]["min_pixels"])
-    fused = fuse_probabilities(probs, presence, cfg["ensemble"]["alpha"])
-    thresholds = np.asarray(ensemble_thresholds, dtype=np.float32)
-    vit_thresholds = np.asarray(vit_ckpt.get("thresholds", 0.5), dtype=np.float32)
-    detected = detected_defects(fused, thresholds)
-    warnings = conflict_messages(probs, mask, vit_thresholds)
+    thresholds = np.broadcast_to(
+        np.asarray(vit_ckpt.get("thresholds", 0.5), dtype=np.float32), probs.shape
+    )
+    detected = detected_defects(probs, thresholds)
+    warnings = conflict_messages(probs, mask, thresholds)
+    pixel_share = np.bincount(mask.ravel(), minlength=len(CLASS_NAMES))[1:] / mask.size
 
     left, right = st.columns(2)
     with left:
@@ -142,24 +133,41 @@ def main() -> None:
         st.subheader("U-Net mask overlay")
         st.image(overlay, use_container_width=True)
 
-    st.subheader("Defect probabilities")
-    cutoffs = np.broadcast_to(thresholds, fused.shape)
+    st.subheader("Defect predictions")
     table = pd.DataFrame(
         {
             "Defect": list(DEFECT_CLASS_NAMES),
             "ViT": [f"{float(p):.1%}" for p in probs],
-            "U-Net": [f"{float(p):.1%}" for p in presence],
-            "Fused": [f"{float(p):.1%}" for p in fused],
-            "Threshold": [f"{float(t):.0%}" for t in cutoffs],
-            "Detected": ["yes" if p >= t else "no" for p, t in zip(fused, cutoffs)],
+            "Threshold": [f"{float(t):.0%}" for t in thresholds],
+            "Detected": ["yes" if p >= t else "no" for p, t in zip(probs, thresholds)],
+            "U-Net area": [f"{float(a):.2%}" for a in pixel_share],
         }
     )
-    st.dataframe(table, use_container_width=True, hide_index=True)
-    if not thresholds_calibrated:
-        st.caption(
-            "Fusion thresholds are uncalibrated (using ViT thresholds). "
-            "Run `python -m src.evaluate --model ensemble` on TIDE to tune them."
-        )
+    st.dataframe(
+        table,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Defect": st.column_config.TextColumn(
+                help="Roof defect class (background is excluded)."
+            ),
+            "ViT": st.column_config.TextColumn(
+                help="Vision Transformer classifier: probability that this defect "
+                "appears anywhere in the image."
+            ),
+            "Threshold": st.column_config.TextColumn(
+                help="Per-class cutoff the ViT probability must reach, tuned on "
+                "the validation set during training."
+            ),
+            "Detected": st.column_config.TextColumn(
+                help="'yes' when the ViT probability is at or above the threshold."
+            ),
+            "U-Net area": st.column_config.TextColumn(
+                help="Share of the image the U-Net labels as this defect in its "
+                "pixel mask. Independent of the ViT decision."
+            ),
+        },
+    )
 
     if detected:
         st.success(

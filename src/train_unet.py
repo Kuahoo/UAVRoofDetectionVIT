@@ -1,4 +1,4 @@
-"""Train a segmentation_models_pytorch U-Net for pixel-level roof defects."""
+"""Train a from-scratch U-Net for pixel-level roof defects."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from src.metrics import (
     save_per_class_table,
     segmentation_metrics,
 )
+from src.unet import UNet
 from src.utils import (
     amp_settings,
     apply_smoke,
@@ -155,11 +156,11 @@ def main() -> None:
 
     import segmentation_models_pytorch as smp
 
-    model = smp.Unet(
-        encoder_name=cfg["model"]["unet_encoder"],
-        encoder_weights=cfg["model"]["unet_encoder_weights"],
+    model = UNet(
         in_channels=3,
-        classes=len(CLASS_NAMES),
+        n_classes=len(CLASS_NAMES),
+        base=int(cfg["model"]["unet_base"]),
+        depth=int(cfg["model"]["unet_depth"]),
     ).to(device)
     class_weights = compute_class_weights(stats)
     focal_kwargs: dict[str, Any] = {"mode": "multiclass", "gamma": 2.0}
@@ -194,7 +195,9 @@ def main() -> None:
             save_checkpoint(
                 {
                     "model_state": model.state_dict(),
-                    "encoder_name": cfg["model"]["unet_encoder"],
+                    "arch": "custom_unet",
+                    "unet_base": int(cfg["model"]["unet_base"]),
+                    "unet_depth": int(cfg["model"]["unet_depth"]),
                     "image_size": image_size,
                     "mean": mean,
                     "std": std,

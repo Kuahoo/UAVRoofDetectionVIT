@@ -52,14 +52,14 @@ def build_unet(
     checkpoint_path: str,
     device: torch.device,
 ) -> tuple[torch.nn.Module, dict[str, Any]]:
-    import segmentation_models_pytorch as smp
+    from src.unet import UNet
 
     checkpoint = load_checkpoint(checkpoint_path, device)
-    model = smp.Unet(
-        encoder_name=checkpoint["encoder_name"],
-        encoder_weights=None,
+    model = UNet(
         in_channels=3,
-        classes=int(checkpoint.get("num_classes", len(CLASS_NAMES))),
+        n_classes=int(checkpoint.get("num_classes", len(CLASS_NAMES))),
+        base=int(checkpoint.get("unet_base", 32)),
+        depth=int(checkpoint.get("unet_depth", 4)),
     )
     model.load_state_dict(checkpoint["model_state"])
     model.to(device).eval()
@@ -95,31 +95,6 @@ def predict_segmentation_probs(
         logits = model(inputs)
         probs = torch.softmax(logits.float(), dim=1)[0]
     return probs.cpu().numpy()
-
-
-def unet_presence_probs(
-    class_probs: np.ndarray,
-    min_pixels: Sequence[int],
-) -> np.ndarray:
-    """Image-level presence from the mean softmax of each class's top pixels."""
-    class_probs = np.asarray(class_probs)
-    flattened = class_probs[1 : 1 + len(min_pixels)].reshape(len(min_pixels), -1)
-    presence = []
-    for probs, min_px in zip(flattened, min_pixels):
-        k = max(1, min(int(min_px), probs.size))
-        presence.append(float(np.partition(probs, probs.size - k)[-k:].mean()))
-    return np.asarray(presence, dtype=np.float32)
-
-
-def fuse_probabilities(
-    classifier_probs: np.ndarray,
-    unet_probs: np.ndarray,
-    alpha: Sequence[float],
-) -> np.ndarray:
-    """Weighted ViT/U-Net image-level fusion; alpha is per defect class."""
-    alpha = np.asarray(alpha, dtype=np.float32)
-    classifier_probs = np.asarray(classifier_probs, dtype=np.float32)
-    return alpha * classifier_probs + (1.0 - alpha) * np.asarray(unet_probs, dtype=np.float32)
 
 
 def logistic_positive_proba(model: Any, features: np.ndarray) -> np.ndarray:
